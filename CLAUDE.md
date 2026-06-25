@@ -30,6 +30,7 @@ The sketch is split across four files that the Arduino IDE compiles as a single 
 | `networking.ino` | WiFi + MQTT connect/reconnect, `onMessage()` MQTT callback, IR send logic, `toggleAcPower()` |
 | `led_status.ino` | Non-blocking status-LED state machine + `ledBlink()` boot helper; `acLedSet()` drives the AC-power LED |
 | `button.ino` | Debounced manual toggle button; `buttonUpdate()` is polled from `loop()` |
+| `photoresistor.ino` | LDR over the AC indicator LED reads true power state; `photoUpdate()` is polled from `loop()` and resyncs the belief |
 | `led_status.h` | `LedState` enum shared between files |
 
 **Data flow:** MQTT message → `onMessage()` → parse JSON → set AC parameters on the `IRPanasonicAc32` object → `ac.send()` → publish status JSON back.
@@ -46,6 +47,27 @@ The sketch is split across four files that the Arduino IDE compiles as a single 
   which fires an IR toggle, flips/persists the belief, and publishes status (works offline).
   Note: the button is only polled while the link is up — `loop()` blocks in WiFi/MQTT
   reconnect when disconnected, so presses during a reconnect are missed.
+- Photoresistor (LDR) is on GPIO 34 (`PHOTO_PIN`, in `photoresistor.ino`): an ADC1,
+  input-only pin (ADC2 is unusable while WiFi is up). Wired as a voltage divider:
+  3.3V → LDR → node → 10k → GND, node → GPIO 34. Brighter (AC indicator lit) =>
+  higher ADC reading. Mounted over the AC's front-panel power indicator so it can
+  observe the AC's *true* on/off state.
+
+## Photoresistor true-state sensing (photoresistor.ino)
+
+The toggle-only protocol means the ESP32 can never read AC power over IR, so the
+LDR closes that loop optically. `photoUpdate()` (polled from `loop()`) samples the
+divider (16-sample average), classifies on/off with a **hysteresis band**
+(reading ≥ `PHOTO_ON_THRESHOLD` 400 ⇒ ON, ≤ `PHOTO_OFF_THRESHOLD` 100 ⇒ OFF,
+in-between ignored), and requires the classified state to hold for `kPhotoStableMs`
+(3 s) before trusting it. When the trusted reading disagrees with `gAcPowerOn`, it
+calls `saveAcPower()` — the **same no-IR belief correction as an MQTT `resync`** —
+and publishes status. It never sends IR, so it can't fight an in-flight command;
+it only nudges the belief toward observed reality (e.g. after the physical remote
+was used, or a stale belief after power loss). Calibrated thresholds: indicator
+ON reads ~650, OFF ~0. Set `PHOTO_DEBUG` to 1 to log raw ADC values for re-calibration.
+Like the button, the LDR is only polled while the link is up (`loop()` blocks during
+reconnect).
 
 ## MQTT message format
 

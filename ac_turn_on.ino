@@ -19,6 +19,7 @@ void setup() {
   Serial.begin(115200);
   ledInit();
   buttonInit();
+  photoInit();
   ac.begin();
   acFull.begin();
   loadAcState();          // restore last-known AC power belief from NVS (sets AC LED)
@@ -41,5 +42,6 @@ void loop() {
   }
   client.loop();
   buttonUpdate();
+  photoUpdate();
   ledUpdate();
 }
